@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="bg"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Тихият крадец — WebXR за Quest 3</title>
+<style>
+:root{--bg:#f3f5fa;--fg:#14182a;--card:#ffffffee;--ac:#b86e00;--ok:#1a8f4c;--bad:#c0392b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0d14;--fg:#e8ecf4;--card:#1b2030ee;--ac:#f5b942;--ok:#4cd68a;--bad:#ff6b5b}}
+:root[data-theme="dark"]{--bg:#0b0d14;--fg:#e8ecf4;--card:#1b2030ee;--ac:#f5b942;--ok:#4cd68a;--bad:#ff6b5b}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+canvas{display:block;width:100%;height:100%}
+#ui{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top,0px));max-width:min(380px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;background:var(--card);border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.45;box-shadow:0 6px 24px #0005}
+h1{font-size:20px;margin:0 0 6px;color:var(--ac)}
+h2{font-size:14px;margin:12px 0 4px}
+ul{margin:4px 0;padding-left:18px}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 14px;margin:6px 6px 0 0;cursor:pointer;background:var(--ac);color:#111}
+button:disabled{opacity:.45;cursor:not-allowed}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+small{opacity:.8}
+</style></head><body>
+<div id="ui">
+<h1>🥷 Тихият крадец</h1>
+<div>VR игра от първо лице за Meta Quest 3 в стил Robbery Bob: прокрадвай се, вземи плячката, не те виждай охраната.</div>
+<button id="bVR">Влез във VR</button><div id="err" class="bad"></div><button id="bPC">Играй на екрана</button>
+<h2>Проверка на WebXR</h2>
+<ul id="chk"><li>Проверявам…</li></ul>
+<h2>Как се играе</h2>
+<ul>
+<li><b>Цел:</b> вземи 5-те златни кристала, после излез през вратата вдясно (става зелена).</li>
+<li><b>Охраната</b> вижда в жълт конус. Ако конусът те хване ~1 сек. — губиш.</li>
+<li><b>Скриване:</b> клекни зад мебел (мебелите блокират погледа само когато си клекнал). Клекнал те виждат и от по-малко разстояние.</li>
+<li><b>Quest:</b> ляв стик — ходене, десен стик — завъртане, физическо клякане или задържан грип — клякане, тригер — старт/рестарт.</li>
+<li><b>Компютър:</b> WASD + мишка, C — клякане, Enter — старт/рестарт.</li>
+</ul>
+<small>За Quest 3: отвори тази страница в Meta Browser (изисква HTTPS) и натисни „Влез във VR“.</small>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const PI=Math.PI,FOV=0.7,RANGE=6,RANGE_C=3.5,R=0.3;
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x0b0d14);scene.fog=new THREE.Fog(0x0b0d14,8,22);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.05,60);camera.rotation.order='YXZ';
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);
+scene.add(new THREE.HemisphereLight(0xaab4ff,0x333344,1.0));
+const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(3,6,2);scene.add(sun);
+
+/* --- Свят --- */
+const obs=[];
+function box(x,z,w,d,h,col){obs.push({x,z,w,d,h});const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:col}));m.position.set(x,h/2,z);scene.add(m);}
+const W=0x8a8fa0,F=0x8b5a2b;
+box(0,-6.1,17,.2,2.8,W);box(0,6.1,17,.2,2.8,W);box(-8.1,0,.2,12.4,2.8,W);box(8.1,0,.2,12.4,2.8,W);
+box(-2.5,-3.5,.2,5,2.8,W);box(-2.5,3.5,.2,5,2.8,W);   // врата А при z∈[-1,1]
+box(3,-2,.2,8,2.8,W);box(3,5,.2,2,2.8,W);              // врата Б при z∈[2,4]
+box(-5,3.5,2.2,1,1,F);box(-5,-2.2,1.2,1.2,1,F);        // стая 1
+box(0,-1.5,2,1,1,F);box(.5,3,2,1,1,F);                 // стая 2
+box(5.5,-2.2,1.6,1,1,F);box(5.5,2.5,1.2,1.2,1,F);      // стая 3
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(16.4,12.2),new THREE.MeshLambertMaterial({color:0x555a66}));floor.rotation.x=-PI/2;scene.add(floor);
+const ceil=new THREE.Mesh(new THREE.PlaneGeometry(16.4,12.2),new THREE.MeshLambertMaterial({color:0x22252e}));ceil.rotation.x=PI/2;ceil.position.y=2.8;scene.add(ceil);
+
+const LOOT=[[-6.5,-4.5],[0,-4.5],[.5,4.5],[6,4.5],[6,-4.5]].map(([x,z])=>{
+  const m=new THREE.Mesh(new THREE.OctahedronGeometry(.18),new THREE.MeshLambertMaterial({color:0xffc83d,emissive:0xaa7700}));
+  m.position.set(x,.8,z);scene.add(m);return{m,x,z,got:false};});
+const door=new THREE.Mesh(new THREE.BoxGeometry(.12,2.4,1.8),new THREE.MeshLambertMaterial({color:0x666666,emissive:0x000000}));
+door.position.set(7.95,1.2,0);scene.add(door);
+const EXIT=[7.4,0];
+
+function mkGuard(path){
+  const g=new THREE.Group(),L=c=>new THREE.MeshLambertMaterial({color:c});
+  const b=new THREE.Mesh(new THREE.CylinderGeometry(.28,.3,1.3,10),L(0x2a3a8c));b.position.y=.65;
+  const h=new THREE.Mesh(new THREE.SphereGeometry(.2,12,8),L(0xe0b08a));h.position.y=1.5;
+  const n=new THREE.Mesh(new THREE.BoxGeometry(.4,.08,.08),new THREE.MeshBasicMaterial({color:0xffee88}));n.position.set(.3,1.2,0);
+  const cm=new THREE.MeshBasicMaterial({color:0xffdd55,transparent:true,opacity:.28,side:THREE.DoubleSide,depthWrite:false});
+  const cone=new THREE.Mesh(new THREE.CircleGeometry(RANGE,24,-FOV,2*FOV),cm);cone.rotation.x=-PI/2;cone.position.y=.04;
+  g.add(b,h,n,cone);scene.add(g);
+  return{g,cm,path,i:1,a:0,wait:0,x:path[0][0],z:path[0][1]};
+}
+const guards=[
+  mkGuard([[-1.5,-4.5],[2.3,-4.5],[2.3,5],[-1.5,5]]),
+  mkGuard([[7,-5],[4,-5],[4,1],[7,1]])
+];
+
+/* --- HUD (приклещен към главата, работи и във VR) --- */
+function mkHud(w,h,pw,ph,pos){const c=document.createElement('canvas');c.width=w;c.height=h;const t=new THREE.CanvasTexture(c);
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:t,transparent:true,depthTest:false}));
+  m.position.set(...pos);m.renderOrder=999;camera.add(m);return{c,x:c.getContext('2d'),t,m};}
+const st=mkHud(512,128,.62,.155,[0,-.34,-1]);
+const ms=mkHud(1024,512,1.3,.65,[0,0,-1]);
+function drawStatus(){const{x}=st;x.clearRect(0,0,512,128);x.fillStyle='rgba(10,12,20,.7)';x.fillRect(0,0,512,128);
+  x.font='bold 34px sans-serif';x.fillStyle='#f5b942';x.fillText('Плячка '+got()+'/'+LOOT.length,20,44);
+  x.fillStyle='#cfd6e6';x.font='26px sans-serif';x.textAlign='right';x.fillText(time.toFixed(0)+' сек',492,44);x.textAlign='left';
+  x.fillStyle='#333';x.fillRect(20,64,472,22);x.fillStyle=alert>.6?'#ff4b3b':alert>.25?'#ffb02e':'#3ddc84';x.fillRect(20,64,472*alert,22);
+  x.fillStyle='#cfd6e6';x.font='22px sans-serif';
+  x.fillText(got()===LOOT.length?'Към зелената врата!':crouched?'Клекнал — по-трудно те виждат':'Виждан ли си? Клекни зад мебел',20,116);st.t.needsUpdate=true;}
+function drawMsg(lines){const{x}=ms;x.clearRect(0,0,1024,512);x.fillStyle='rgba(10,12,20,.82)';x.fillRect(0,0,1024,512);x.textAlign='center';
+  lines.forEach((l,i)=>{x.font=(i===0?'bold 70px':'38px')+' sans-serif';x.fillStyle=i===0?l.c||'#f5b942':'#e8ecf4';x.fillText(l.t||l,512,100+i*68);});ms.t.needsUpdate=true;}
+
+/* --- Състояние --- */
+let state='menu',alert=0,time=0,yaw=-PI/2,pitch=0,crouched=false,tgtH=1.6,dtAcc=0;
+const got=()=>LOOT.filter(l=>l.got).length;
+function reset(){rig.position.set(-7,0,0);yaw=-PI/2;pitch=0;alert=0;time=0;LOOT.forEach(l=>{l.got=false;l.m.visible=true});
+  guards.forEach(g=>{g.i=1;g.wait=0;g.x=g.path[0][0];g.z=g.path[0][1];g.a=0});
+  door.material.color.set(0x666666);door.material.emissive.set(0);}
+function show(){ms.m.visible=state!=='play';document.getElementById('ui').style.display=state==='play'&&!renderer.xr.isPresenting?'none':'block';}
+function start(){if(state==='play')return;reset();state='play';beep(440,.1);show();}
+function menu(){drawMsg([{t:'ТИХИЯТ КРАДЕЦ'},'Вземи 5-те кристала и излез през вратата.','Клекни зад мебел, за да се скриеш от охраната.','Тригер / Enter — старт']);show();}
+menu();
+
+/* --- Звук и вибрация --- */
+let ac;function beep(f,d){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.12;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d);}catch(e){}}
+function buzz(s,ms_){try{const ss=renderer.xr.getSession();if(ss)for(const i of ss.inputSources){const a=i.gamepad&&i.gamepad.hapticActuators;if(a&&a[0])a[0].pulse(s,ms_);}}catch(e){}}
+
+/* --- Физика и зрение --- */
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function collide(p){for(const o of obs){const cx=clamp(p.x,o.x-o.w/2,o.x+o.w/2),cz=clamp(p.z,o.z-o.d/2,o.z+o.d/2),dx=p.x-cx,dz=p.z-cz,d2=dx*dx+dz*dz;
+  if(d2<R*R){if(d2>1e-9){const d=Math.sqrt(d2),k=(R-d)/d;p.x+=dx*k;p.z+=dz*k;}else p.x+=R;}}}
+function blocked(x0,z0,x1,z1,th){for(const o of obs){if(o.h<th)continue;const d=[x1-x0,z1-z0],p=[x0,z0],mn=[o.x-o.w/2,o.z-o.d/2],mx=[o.x+o.w/2,o.z+o.d/2];let a0=0,a1=1,hit=true;
+  for(let k=0;k<2;k++){if(Math.abs(d[k])<1e-9){if(p[k]<mn[k]||p[k]>mx[k]){hit=false;break;}}
+   else{let a=(mn[k]-p[k])/d[k],b=(mx[k]-p[k])/d[k];if(a>b)[a,b]=[b,a];a0=Math.max(a0,a);a1=Math.min(a1,b);if(a0>a1){hit=false;break;}}}
+  if(hit)return true;}return false;}
+const wrap=a=>{while(a>PI)a-=2*PI;while(a<-PI)a+=2*PI;return a;};
+
+/* --- Ввод --- */
+const keys={};let pl=false,trigPrev=false,turnLock=false;
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code==='Enter'&&state!=='play'){start();renderer.domElement.requestPointerLock&&renderer.domElement.requestPointerLock();}});
+addEventListener('keyup',e=>keys[e.code]=0);
+document.addEventListener('pointerlockchange',()=>pl=document.pointerLockElement===renderer.domElement);
+addEventListener('mousemove',e=>{if(pl&&!renderer.xr.isPresenting){yaw-=e.movementX*.0022;pitch=clamp(pitch-e.movementY*.0022,-1.4,1.4);}});
+renderer.domElement.addEventListener('click',()=>{if(state==='play'&&!pl)renderer.domElement.requestPointerLock();});
+document.getElementById('bPC').onclick=()=>{start();renderer.domElement.requestPointerLock();};
+const bVR=document.getElementById('bVR'),chk=document.getElementById('chk');
+function row(ok,t){const li=document.createElement('li');li.className=ok?'ok':'bad';li.textContent=(ok?'✓ ':'✗ ')+t;chk.appendChild(li);}
+(async()=>{chk.innerHTML='';const xr=navigator.xr;row(!!xr,'WebXR Device API (navigator.xr)');
+  if(!xr){row(false,'Отвори в Meta Browser на Quest 3');return;}
+  try{const vr=await xr.isSessionSupported('immersive-vr');row(vr,'immersive-vr — пълно потапяне');if(!vr)showErr('Браузърът не съобщава поддръжка на VR, но можеш да опиташ бутона.');}catch(e){row(false,'immersive-vr');}
+  try{row(await xr.isSessionSupported('immersive-ar'),'immersive-ar — смесена реалност (passthrough на Quest 3)');}catch(e){}
+  row(window.isSecureContext,'Защитена връзка (HTTPS)');try{const fp=document.featurePolicy||document.permissionsPolicy;if(fp)row(fp.allowsFeature('xr-spatial-tracking'),'Разрешение xr-spatial-tracking за тази страница');}catch(e){}if(window.self!==window.top){const ob=document.createElement('button');ob.textContent='Отвори в нов таб';ob.onclick=()=>window.open(location.href,'_blank');chk.after(ob);}if(window.self!==window.top)row(false,'Страницата е вградена в друга страница — WebXR може да е блокиран. Отвори линка директно в таб на Meta Browser.');})();
+function showErr(t){document.getElementById('err').textContent=t;}
+bVR.onclick=async()=>{showErr('');if(!navigator.xr){showErr('Няма WebXR в този браузър. Отвори линка в Meta Browser на Quest 3.');return;}try{let s;try{s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});}catch(e1){s=await navigator.xr.requestSession('immersive-vr');}
+  await renderer.xr.setSession(s);show();s.addEventListener('end',()=>{show();});}catch(e){showErr('Не успях да вляза във VR: '+(e.name||'')+' '+(e.message||'')+(window.self!==window.top?' (страницата е вградена — отвори я директно в таб)':''));}};
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+/* --- Основен цикъл --- */
+const clock=new THREE.Clock(),fwd=new THREE.Vector3(),hp=new THREE.Vector3();
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05);const vr=renderer.xr.isPresenting;
+  let mx=0,my=0,turn=0,trig=false,grip=false;
+  if(vr){const s=renderer.xr.getSession();if(s)for(const src of s.inputSources){const g=src.gamepad;if(!g)continue;
+    if(src.handedness==='left'){mx=g.axes[2]||0;my=g.axes[3]||0;}else if(src.handedness==='right'){turn=g.axes[2]||0;}
+    if(g.buttons[0]&&g.buttons[0].pressed)trig=true;if(g.buttons[1]&&g.buttons[1].pressed)grip=true;}}
+  else{mx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);my=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);grip=!!(keys.KeyC||keys.ControlLeft);}
+  if(trig&&!trigPrev&&state!=='play')start();trigPrev=trig;
+  if(Math.abs(turn)>.7&&!turnLock){yaw-=Math.sign(turn)*PI/6;turnLock=true;}else if(Math.abs(turn)<.3)turnLock=false;
+  rig.rotation.y=yaw;
+  if(!vr){tgtH=grip?.9:1.6;camera.position.y+=(tgtH-camera.position.y)*Math.min(1,dt*10);camera.rotation.x=pitch;}
+  crouched=camera.position.y<1.05||grip;
+  camera.getWorldDirection(fwd);fwd.y=0;if(fwd.lengthSq()<1e-4)fwd.set(Math.sin(yaw+PI),0,Math.cos(yaw+PI));fwd.normalize();
+  camera.getWorldPosition(hp);
+  if(state==='play'){
+    time+=dt;
+    if(Math.abs(mx)>.15||Math.abs(my)>.15){const sp=crouched?1.2:2.2;
+      rig.position.x+=(fwd.x*-my+(-fwd.z)*mx)*sp*dt;rig.position.z+=(fwd.z*-my+fwd.x*mx)*sp*dt;collide(rig.position);}
+    camera.getWorldPosition(hp);
+    LOOT.forEach(l=>{if(l.got)return;l.m.rotation.y+=dt*2;l.m.position.y=.8+Math.sin(time*2+l.x)*.08;
+      if(Math.hypot(hp.x-l.x,hp.z-l.z)<.8){l.got=true;l.m.visible=false;beep(880,.15);buzz(.8,120);
+        if(got()===LOOT.length){door.material.color.set(0x2ecc71);door.material.emissive.set(0x0a6a30);beep(1200,.3);}}});
+    let seen=false;
+    guards.forEach(g=>{const t=g.path[g.i],dx=t[0]-g.x,dz=t[1]-g.z,d=Math.hypot(dx,dz);
+      if(d<.1){g.wait+=dt;g.a+=dt*1.2;if(g.wait>1.2){g.wait=0;g.i=(g.i+1)%g.path.length;}}
+      else{const diff=wrap(Math.atan2(dz,dx)-g.a);g.a+=clamp(diff,-3*dt,3*dt);if(Math.abs(diff)<.5){g.x+=dx/d*1.3*dt;g.z+=dz/d*1.3*dt;}}
+      g.g.position.set(g.x,0,g.z);g.g.rotation.y=-g.a;
+      const px=hp.x-g.x,pz=hp.z-g.z,pd=Math.hypot(px,pz);
+      const inCone=pd<(crouched?RANGE_C:RANGE)&&Math.abs(wrap(Math.atan2(pz,px)-g.a))<FOV;
+      const v=pd<1||(inCone&&!blocked(g.x,g.z,hp.x,hp.z,crouched?.8:1.4));
+      g.cm.color.set(v?0xff3030:0xffdd55);if(v)seen=true;});
+    if(seen){alert+=dt/1.2;if(Math.floor(time*6)%3===0)buzz(.3,40);}else alert=Math.max(0,alert-dt/2.5);
+    if(alert>=1){state='lost';beep(160,.5);buzz(1,400);drawMsg([{t:'ХВАНАХА ТЕ!',c:'#ff6b5b'},'Охраната те забеляза.','Опитай пак: тригер / Enter']);show();}
+    else if(got()===LOOT.length&&Math.hypot(hp.x-EXIT[0],hp.z-EXIT[1])<1.3){state='won';beep(660,.15);setTimeout(()=>beep(990,.3),170);
+      drawMsg([{t:'ПОБЕДА!',c:'#4cd68a'},'Обра къщата за '+time.toFixed(0)+' секунди.','Край на играта.','Нова игра: тригер / Enter']);show();}
+  }
+  if(state==='play'&&(++dtAcc%4===0))drawStatus();
+  st.m.visible=state==='play';
+  renderer.render(scene,camera);
+});
+</script></body></html>
